@@ -23,7 +23,7 @@ Plain static HTML, no build step. Everything (text, styles, script) is in `index
 - Speed: Chrome and Edge slow the whole page down to the speed of the videos (30 frames a second, mouse and scrolling too) as soon as two `<video>` elements are visible. So in those browsers the videos stay off the page and are drawn onto canvases (`skin`, script part 1). Never put two `<video>` elements on the page. Only H.264: many laptops have no chip for AV1 and it kept a processor core busy. The `.av1.mp4` files are no longer used. No `data-lens` on a big sheet, it made the results section several times heavier.
 - Hero ring (`.ring`, script part 3a): the clips hang on the inside of a big cylinder. The line runs through all 50 before one comes back, only the few near the screen are loaded and playing, the others give their memory back. It turns by itself, visitors can throw it. The script sizes the clips so the biggest one stays below the button.
 - Numbers: plain text. Any element with `data-roll` rolls its digits into place once. The big "150B" (`.mega`, script part 3c) is filled with ONE video, `mosaic.mp4`, that holds about 260 edits in their real shapes (`mosaic-s` with 66 for phones). A black sheet with white digits lies over it, blend mode "multiply". So it costs one small video, not 260.
-- Campaign results (`#results`): a sheet of glass over a wall of edits that slides while you scroll. The sheet is centred in the space under the top bar and shrinks with the window height, so the two never touch. The wall takes its clips from `CLIPS` (script part 3b), 14 play at most, 6 on phones.
+- Campaign results (`#results`): a sheet of glass over a wall of edits that slides while you scroll. The sheet is centred in the space under the top bar and shrinks with the window height, so the two never touch. The wall takes its clips from `CLIPS` (script part 3b). In Chrome and Edge the whole wall is ONE film (`wall.mp4`, phones `wall-s.mp4`), every tile shows its piece of it on a canvas, and the blur behind the sheet is drawn once from the stills. In Safari the film ran at 8 frames a second and separate videos at 60, so Safari and Firefox play separate videos (14 at most, 6 on phones). Test both engines after every change here.
 - Why Overnite (`#campaign`): four cards. In all small texts the key words are `<b>` (white), the rest is grey.
 - What we sign (`#artists`): three lines.
 - References and demo form (`#send`): the playlist stands next to the form, so artists hear what fits and send theirs. It is set like a playlist in Spotify (`.pl`, script part 7). A click anywhere on a song plays or pauses it in Spotify's own player (official iframe API, loads when someone first touches the playlist): whole songs for visitors signed in to Spotify, previews for the others. The green icon opens the song on Spotify. It is exactly as tall as the form, the songs scroll inside. The list is a copy of the Spotify playlist "Overnite References": after changing the playlist run `python3 tools/update-playlist.py`.
@@ -38,6 +38,10 @@ Plain static HTML, no build step. Everything (text, styles, script) is in `index
 - Spacing: `--sec` is the space between sections, `--head` the space under a section heading, `--air` the space around the hero button. Change the variable, not single sections. The ring sizes its clips so the biggest one stays below the button.
 
 Preview locally with `python3 tools/preview.py` and open http://127.0.0.1:4321.
+
+## The wall film
+
+After changing `CLIPS`, make the film again, or the tiles show the wrong edits: `python3 make-wall.py <this folder>` (Kon's Mac, `Code and Websites/notes/overnite-clips`). It uses the same order and sizes as script part 3b.
 
 ## Making new edit clips
 

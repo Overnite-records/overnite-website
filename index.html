@@ -182,10 +182,17 @@ button { font: inherit; color: inherit; }
 .wall--live .wall__cols { position: absolute; left: 50%; top: 50%; display: flex; gap: var(--gap); translate: -50% -50%; }
 .wall__col { display: flex; flex-direction: column; gap: var(--gap); will-change: transform; }
 .wall__col .tile { width: clamp(150px, 21vw, 420px); height: auto; border-radius: clamp(14px, 1.5vw, 22px); }
+@media (min-width: 768px) and (orientation: portrait) { .wall__col .tile { width: 30vw; } }   /* upright tablets: columns long enough to fill the height */
 .wall__stage::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(var(--bg) 1%, transparent 24%, transparent 76%, var(--bg) 99%); }
 /* the sheet sits in the middle of the space under the top bar, so the two never touch, however low the window is */
 .wall--live .wall__stage { grid-template-rows: minmax(0, 1fr); padding: 90px 0 16px; }
 .sheet { z-index: 2; width: min(100% - 2 * var(--gut), 900px); max-height: 100%; padding: clamp(18px, min(3vw, 4.4svh), 44px); border-radius: clamp(26px, 3vw, 40px); background: rgba(12,12,14,.5); }
+/* Chrome: the blur behind the sheet is drawn once from the stills (script part 3b) and only moves along, a live blur over moving pictures is too heavy for small graphics chips */
+.sheet.is-baked { background: #000; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.sheet__frost { position: absolute; z-index: -1; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.sheet__frost > div { position: absolute; left: 50%; top: 50%; display: flex; gap: var(--gap); translate: -50% -50%; }
+.sheet__frost::after { content: ""; position: absolute; inset: 0; background: rgba(12,12,14,.5); }
+.sheet__frost canvas { flex: none; will-change: transform; }
 .sheet .h3 { margin-bottom: clamp(12px, min(2vw, 3svh), 28px); }
 .res { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(12px, min(2.4vw, 3.6svh), 34px) clamp(16px, 3vw, 44px); }
 .res li { padding-top: clamp(10px, min(1.5vw, 2.2svh), 20px); border-top: 1px solid rgba(255,255,255,.18); }
@@ -770,21 +777,53 @@ const ticker = (() => {
     ring.addEventListener('pointerup', letGo); ring.addEventListener('pointercancel', letGo);
   }
 
-  /* 3b. The wall behind the results. Columns slide against each other while you scroll. */
-  const wall = document.querySelector('.wall'), colsBox = wall.querySelector('.wall__cols'), rest = [];
-  const n = small ? 3 : 5, cols = Array.from({ length: n }, (_, c) => {
-    const col = document.createElement('div'); col.className = 'wall__col';
-    for (let i = 0; i < 6; i++) { const [id, ar] = CLIPS[(c + i * n + 13) % CLIPS.length], t = document.createElement('div'); t.className = 'tile'; t.style.aspectRatio = ar; const v = clipEl(id); rest.push(v); t.append(face(v)); col.append(t); }   /* every edit once */
-    colsBox.append(col); return col;
+  /* 3b. The wall behind the results. Columns slide against each other while you scroll. In Chrome and Edge all its edits come from
+         ONE film (wall.mp4, on phones wall-s.mp4) and every tile shows its own piece of it on a canvas: 14 videos starting at once made
+         laptops stutter right when the wall came in. After changing CLIPS the film has to be made again (README, "The wall film").
+         Safari is the other way round: 60 frames with separate videos, 8 with the film. So it and Firefox get normal videos. */
+  const wall = document.querySelector('.wall'), colsBox = wall.querySelector('.wall__cols'), sheet = wall.querySelector('.sheet');
+  const oneFilm = chromium && !!HTMLVideoElement.prototype.requestVideoFrameCallback;
+  const n = small ? 3 : 5, ROWS = small ? 8 : 6, FW = small ? 240 : 384, strips = Array(small ? 6 : 8).fill(0), rest = [];
+  const cols = Array.from({ length: n }, () => { const col = document.createElement('div'); col.className = 'wall__col'; colsBox.append(col); return col; });
+  cols.forEach((col, c) => {
+    for (let i = 0; i < ROWS; i++) {
+      const [id, ar] = CLIPS[(c + i * n + 13) % CLIPS.length], t = document.createElement('div'), pic = oneFilm ? document.createElement('canvas') : clipEl(id); t.className = 'tile'; t.style.aspectRatio = ar;
+      if (oneFilm) pic.width = pic.height = 0; t.append(face(pic)); col.append(t); rest.push({ pic, still: `assets/clips/${id}.jpg`, ar, w: FW, h: Math.round(FW / ar / 2) * 2, x: 0, y: 0, vis: false, hid: false });
+    }
   });
+  /* where each piece sits in the film: tall ones first, always into the strip that is shortest so far (same sums as make-wall.py) */
+  [...rest].sort((a, b) => a.ar - b.ar).forEach((k) => { const s = strips.indexOf(Math.min(...strips)); k.x = s * FW; k.y = strips[s]; strips[s] += k.h; });
   wall.classList.add('wall--live');
+
+  /* The frost behind the sheet, for Chrome: every column once more, small and blurred, drawn a single time from the stills.
+     The copies get the same transform as the columns, so the sheet looks like glass and costs next to nothing while you scroll. */
+  let frost = [];
+  if (oneFilm && !matchMedia('(prefers-reduced-transparency: reduce)').matches) {
+    const box = document.createElement('div'), row = document.createElement('div'); box.className = 'sheet__frost'; box.setAttribute('aria-hidden', 'true'); box.append(row);
+    const copies = cols.map(() => document.createElement('canvas')), K = 1 / 6, SIDE = 36;   /* SIDE: room for the blur to fade out between the columns */ row.append(...copies);
+    let stills = null, key = '';
+    const bake = async () => {
+      stills = stills || Promise.all(rest.map((k) => { const i = new Image(); i.src = k.still; return i.decode().then(() => i, () => null); }));
+      const imgs = await stills, k = [cols[0].offsetWidth, sheet.offsetHeight, innerHeight].join(); if (k === key || !cols[0].offsetWidth) return; key = k;
+      cols.forEach((col, c) => {
+        const w = col.offsetWidth, h = col.offsetHeight, a = document.createElement('canvas'), b = copies[c]; a.width = b.width = Math.round((w + 2 * SIDE) * K); a.height = b.height = Math.round(h * K);
+        const g = a.getContext('2d'), o = b.getContext('2d'); g.imageSmoothingQuality = 'high';
+        [...col.children].forEach((t, i) => { const img = imgs[c * ROWS + i]; if (img) g.drawImage(img, SIDE * K, t.offsetTop * K, w * K, t.offsetHeight * K); });
+        o.filter = 'blur(3px) saturate(1.5)'; o.drawImage(a, 0, 0);
+        b.style.width = w + 2 * SIDE + 'px'; b.style.marginInline = -SIDE + 'px'; b.style.height = h + 'px';
+      });
+      const s = sheet.getBoundingClientRect(), w = colsBox.parentNode.getBoundingClientRect(); row.style.top = `calc(50% + ${((w.top + w.height / 2) - (s.top + s.height / 2)).toFixed(1)}px)`;
+      if (!frost.length) { frost = copies; frost.forEach((f, i) => { f.style.transform = cols[i].style.transform; }); sheet.prepend(box); sheet.classList.add('is-baked'); }
+    };
+    const early = new IntersectionObserver(([e]) => { if (e.isIntersecting) { early.disconnect(); bake(); let rt; new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(bake, 120); }).observe(wall); } }, { rootMargin: '1600px 0px' }); early.observe(wall);
+  }
   if (!calm) {
     let top = 0, len = 1, p = -1, y = scrollY, on = false;
     const measure = () => { const r = wall.getBoundingClientRect(); top = r.top + scrollY; len = Math.max(1, r.height + innerHeight); };
     const step = () => {
       if (!on) return false;
       const goal = clamp((y - top + innerHeight) / len); p = p < 0 ? goal : p + (goal - p) * .16;
-      const m = (p - .5) * (small ? 620 : 1000); cols.forEach((c, i) => { c.style.transform = `translate3d(0, ${(i % 2 ? m : -m).toFixed(1)}px, 0)`; });
+      const m = (p - .5) * (small ? 620 : 1000); cols.forEach((c, i) => { const at = `translate3d(0, ${(i % 2 ? m : -m).toFixed(1)}px, 0)`; c.style.transform = at; if (frost[i]) frost[i].style.transform = at; });
       return Math.abs(goal - p) > .0004;
     };
     measure(); addEventListener('resize', measure); new ResizeObserver(measure).observe(document.getElementById('main'));
@@ -792,13 +831,29 @@ const ticker = (() => {
     addEventListener('scroll', () => { y = scrollY; if (on) ticker(step); }, { passive: true });
   }
 
-  /* 1b. Every clip outside the ring: the still loads a screen early, the clip plays while it is in view */
-  const live = new Set(), CAP = small ? 6 : 14;
-  const near = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { poster(e.target.clip); near.unobserve(e.target); } }), { rootMargin: '1000px 0px' });
-  const fill = () => { for (const v of rest) { if (v.vis && !document.hidden && (live.has(v) || live.size < CAP)) { live.add(v); play(v); } else if (live.delete(v)) v.pause(); } };
-  const inView = new IntersectionObserver((es) => { es.forEach((e) => { e.target.clip.vis = e.isIntersecting; }); fill(); });
-  rest.forEach((v) => { near.observe(face(v)); inView.observe(face(v)); });
-  document.addEventListener('visibilitychange', fill);
+  /* 1b. Playing the wall: stills (and the film) load a screen early, it runs while the wall is in view */
+  if (oneFilm) {
+    const film = document.createElement('video'); Object.assign(film, { muted: true, loop: true, playsInline: true, preload: 'none' }); film.dataset.clip = small ? 'wall-s' : 'wall'; let wallOn = false, count = 0;
+    const draw = () => {
+      film.requestVideoFrameCallback(draw);
+      if (count++ % 6 === 0 && frost.length) { const s = sheet.getBoundingClientRect(); for (const k of rest) if (k.vis) { const t = k.pic.getBoundingClientRect(); k.hid = t.left >= s.left && t.right <= s.right && t.top > s.top + 24 && t.bottom < s.bottom - 24; } }   /* fully behind the sheet: nobody sees it move */
+      for (const k of rest) if (k.vis && !k.hid) { if (!k.pic.width) { k.pic.width = k.w; k.pic.height = k.h; } k.pic.getContext('2d', { alpha: false }).drawImage(film, k.x, k.y, k.w, k.h, 0, 0, k.w, k.h); }
+    };
+    film.requestVideoFrameCallback(draw);
+    const run = () => { if (wallOn && !document.hidden) play(film); else film.pause(); };
+    const ahead = new IntersectionObserver(([e]) => { if (!e.isIntersecting) return; ahead.disconnect(); rest.forEach((k) => { k.pic.style.backgroundImage = `url(${k.still})`; });
+      if (!calm && !saveData && !film.src) { film.preload = 'auto'; film.src = base(film) + '.mp4'; } }, { rootMargin: '1000px 0px' }); ahead.observe(wall);
+    const inView = new IntersectionObserver((es) => es.forEach((e) => { rest.find((k) => k.pic === e.target).vis = e.isIntersecting; })); rest.forEach((k) => inView.observe(k.pic));
+    new IntersectionObserver(([e]) => { wallOn = e.isIntersecting; run(); }).observe(wall);
+    document.addEventListener('visibilitychange', run);
+  } else {
+    const all = rest.map((k) => k.pic), live = new Set(), CAP = small ? 6 : 14;
+    const near = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { poster(e.target); near.unobserve(e.target); } }), { rootMargin: '1000px 0px' });
+    const fill = () => { for (const v of all) { if (v.vis && !document.hidden && (live.has(v) || live.size < CAP)) { live.add(v); play(v); } else if (live.delete(v)) v.pause(); } };
+    const inView = new IntersectionObserver((es) => { es.forEach((e) => { e.target.vis = e.isIntersecting; }); fill(); });
+    all.forEach((v) => { near.observe(v); inView.observe(v); });
+    document.addEventListener('visibilitychange', fill);
+  }
 
   /* 3c. The wall of about 260 edits inside the big number: one small video, loaded shortly before it comes into view */
   const mega = document.querySelector('.mega'); let pair = $$('video', mega), megaOn = false;
