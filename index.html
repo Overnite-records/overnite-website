@@ -105,7 +105,7 @@ button { font: inherit; color: inherit; }
 .ring.is-drag { cursor: grabbing; }
 .ring__spin { display: flex; gap: 12px; height: 100%; padding: 6% 0 4%; }
 .tile { flex: none; position: relative; height: 100%; border-radius: clamp(16px, 1.7vw, 24px); overflow: hidden; background: var(--s2); }
-.tile video { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.tile video, .tile canvas { display: block; width: 100%; height: 100%; object-fit: cover; background: center / cover no-repeat; pointer-events: none; }
 .tile::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); pointer-events: none; }
 .ring--live .ring__spin { position: absolute; left: 50%; top: 50%; width: 0; height: 0; padding: 0; display: block; transform-style: preserve-3d; will-change: transform; }
 .ring--live .tile { position: absolute; left: 0; top: 0; backface-visibility: hidden; display: none; } .ring--live .tile.is-near { display: block; }
@@ -115,7 +115,7 @@ button { font: inherit; color: inherit; }
 .mega { position: relative; isolation: isolate; overflow: hidden; height: 35.4vw; background: #000; container-type: inline-size; }
 .mega__view { position: absolute; inset: 4px; overflow: hidden; }
 .mega__slide { position: absolute; top: 0; left: 0; height: 100%; display: flex; will-change: transform; }
-.mega__slide video { flex: none; display: block; height: 100%; width: auto; aspect-ratio: 8 / 3; object-fit: cover; margin-right: -1px; }
+.mega__slide video, .mega__slide canvas { flex: none; display: block; height: 100%; width: auto; aspect-ratio: 8 / 3; object-fit: cover; background: center / cover no-repeat; margin-right: -1px; }
 .mega.is-on .mega__slide { animation: slide 110s linear infinite; }
 @keyframes slide { to { transform: translate3d(-50%, 0, 0); } }
 .mega__n { position: absolute; z-index: 1; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; color: #fff; mix-blend-mode: multiply; font: 700 44cqw/1 var(--big); letter-spacing: -.062em; }
@@ -450,7 +450,7 @@ html.is-eaten, html.is-eaten * { cursor: none !important; }
   <section class="wall" id="results" aria-labelledby="results-h">
     <div class="wall__stage">
       <div class="wall__cols" aria-hidden="true"></div>
-      <div class="glass sheet" data-lens="34">
+      <div class="glass sheet">
         <h2 class="h3" id="results-h">Campaign results</h2>
         <ul class="res">
           <li><b data-roll>9.2B</b> <span class="res__l">Spotify streams</span></li>
@@ -619,26 +619,38 @@ const ticker = (() => {
   const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
-  /* 1. Clips. data-clip="e06" is assets/clips/e06.mp4. Browsers that can play AV1 get the smaller AV1 copy.
-        data-size="s" (and every clip on phones) is the 480px version. A clip loads and plays only while it is on screen.
-        With reduced motion or Save-Data on, the still pictures stay. */
-  const av1 = document.createElement('video').canPlayType('video/mp4; codecs="av01.0.05M.08"') === 'probably';
+  /* 1. Clips. data-clip="c06" is assets/clips/c06.mp4, H.264 because every laptop and phone has a chip for it (AV1 kept a whole
+        processor core busy on older ones). A clip loads and plays only while it is on screen.
+        With reduced motion or Save-Data on, the still pictures stay.
+        Chrome and Edge slow the WHOLE page down to the speed of the videos (30 frames a second, also mouse and scrolling) as soon as two
+        <video> elements are visible. So there the videos stay off the page and their pictures are drawn onto canvases (v.skins).
+        Never put two <video> elements on the page in Chrome. */
+  const chromium = !!(navigator.userAgentData && navigator.userAgentData.brands.some((b) => b.brand === 'Chromium'));
   const base = (v) => 'assets/clips/' + v.dataset.clip;
-  const poster = (v) => { if (!v.poster) v.poster = base(v) + '.jpg'; };
-  const drop = (v) => { if (v.src) { v.pause(); v.removeAttribute('src'); v.load(); } };   /* gives the decoder and its memory back, the file stays in the browser cache */
+  const skin = (v, count = 1) => {
+    if (!chromium || !v.requestVideoFrameCallback) return v;
+    v.skins = Array.from({ length: count }, () => { const c = document.createElement('canvas'); c.width = c.height = 0; c.clip = v; return c; });
+    const draw = () => {
+      v.requestVideoFrameCallback(draw); if (!v.src) return;
+      for (const c of v.skins) { if (c.width !== v.videoWidth) { c.width = v.videoWidth; c.height = v.videoHeight; } c.getContext('2d', { alpha: false }).drawImage(v, 0, 0); }
+    };
+    v.requestVideoFrameCallback(draw); return v;
+  };
+  const face = (v) => v.skins ? v.skins[0] : v;   /* what is really on the page */
+  const poster = (v) => { const url = base(v) + '.jpg'; if (!v.skins) v.poster = v.poster || url; else v.skins.forEach((c) => { if (!c.style.backgroundImage) c.style.backgroundImage = `url(${url})`; }); };
+  const drop = (v) => { if (v.src) { v.pause(); v.removeAttribute('src'); v.load(); if (v.skins) v.skins.forEach((c) => { c.width = c.height = 0; }); } };   /* gives the decoder and its memory back, the file stays in the browser cache */
   /* All edits: [name, width / height]. Accepted posts from our editor bank, movies, series and cartoons only, one after the other
      never by the same editor. Made with the tool described in the README */
   const CLIPS = [['c01', 1.778], ['c02', 1.0], ['c03', 1.333], ['c04', 0.5625], ['c05', 1.0], ['c06', 1.333], ['c07', 0.885], ['c08', 1.778], ['c09', 0.9], ['c10', 1.778], ['c11', 1.0], ['c12', 0.8], ['c13', 1.333], ['c14', 1.389], ['c15', 1.0], ['c16', 0.9], ['c17', 1.333], ['c18', 1.333], ['c19', 1.0], ['c20', 0.5625], ['c21', 1.333], ['c22', 1.0], ['c23', 1.0], ['c24', 1.778], ['c25', 0.8], ['c26', 0.996], ['c27', 1.333], ['c28', 1.0], ['c29', 0.5625], ['c30', 1.333], ['c31', 1.333], ['c32', 1.0], ['c33', 1.333], ['c34', 1.0], ['c35', 1.344], ['c36', 0.8], ['c37', 1.389], ['c38', 1.778], ['c39', 1.0], ['c40', 1.0], ['c41', 1.778], ['c42', 1.393], ['c43', 0.5625], ['c44', 1.778], ['c45', 1.0], ['c46', 1.0], ['c47', 1.778], ['c48', 1.778], ['c49', 0.8], ['c50', 1.408]];
-  const clipEl = (id) => { const v = document.createElement('video'); Object.assign(v, { muted: true, loop: true, playsInline: true, preload: 'none' }); v.dataset.clip = id; return v; };
+  const clipEl = (id) => { const v = document.createElement('video'); Object.assign(v, { muted: true, loop: true, playsInline: true, preload: 'none' }); v.dataset.clip = id; v.clip = v; return skin(v); };
   const play = (v) => {
     if (calm || saveData) return;
-    if (!v.src) { v.preload = 'auto'; v.src = base(v) + (av1 ? '.av1.mp4' : '.mp4'); }
+    if (!v.src) { v.preload = 'auto'; v.src = base(v) + '.mp4'; }
     if (v.paused) v.play().catch(() => {});
   };
 
   /* 2. Glass lens. Chrome can bend what is behind an element: this draws a map for the exact size of each .glass[data-lens]
         that pushes the picture inward along the rim, like the edge of a thick lens. Other browsers keep the plain frost. */
-  const chromium = !!(navigator.userAgentData && navigator.userAgentData.brands.some((b) => b.brand === 'Chromium'));
   if (chromium && !matchMedia('(prefers-reduced-transparency: reduce)').matches) {
     const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('style', 'position:absolute;width:0;height:0'); svg.setAttribute('aria-hidden', 'true'); document.body.append(svg);
@@ -698,7 +710,7 @@ const ticker = (() => {
          CLIPS list before anything comes back, and only the clips near the screen exist for the browser. It turns by itself, you can
          throw it, and scrolling gives it a push. One transform per frame. */
   const hero = document.querySelector('.hero'), ring = hero.querySelector('.ring'), spin = ring.querySelector('.ring__spin');
-  const tiles = CLIPS.slice(0, calm ? 12 : CLIPS.length).map(([id, ar]) => { const el = document.createElement('div'); el.className = 'tile'; const v = clipEl(id); el.append(v); spin.append(el); return { el, v, ar, a: 0, half: 0, k: null }; });
+  const tiles = CLIPS.slice(0, calm ? 12 : CLIPS.length).map(([id, ar]) => { const el = document.createElement('div'); el.className = 'tile'; const v = clipEl(id); el.append(face(v)); spin.append(el); return { el, v, ar, a: 0, half: 0, k: null }; });
   let heroOn = true, sy = scrollY;
   if (calm) tiles.forEach((t) => { t.el.style.aspectRatio = t.ar; poster(t.v); });
   else {
@@ -759,10 +771,10 @@ const ticker = (() => {
   }
 
   /* 3b. The wall behind the results. Columns slide against each other while you scroll. */
-  const wall = document.querySelector('.wall'), colsBox = wall.querySelector('.wall__cols');
+  const wall = document.querySelector('.wall'), colsBox = wall.querySelector('.wall__cols'), rest = [];
   const n = small ? 3 : 5, cols = Array.from({ length: n }, (_, c) => {
     const col = document.createElement('div'); col.className = 'wall__col';
-    for (let i = 0; i < 6; i++) { const [id, ar] = CLIPS[(c + i * n + 13) % CLIPS.length], t = document.createElement('div'); t.className = 'tile'; t.style.aspectRatio = ar; t.append(clipEl(id)); col.append(t); }   /* every edit once */
+    for (let i = 0; i < 6; i++) { const [id, ar] = CLIPS[(c + i * n + 13) % CLIPS.length], t = document.createElement('div'); t.className = 'tile'; t.style.aspectRatio = ar; const v = clipEl(id); rest.push(v); t.append(face(v)); col.append(t); }   /* every edit once */
     colsBox.append(col); return col;
   });
   wall.classList.add('wall--live');
@@ -781,16 +793,17 @@ const ticker = (() => {
   }
 
   /* 1b. Every clip outside the ring: the still loads a screen early, the clip plays while it is in view */
-  const rest = $$('.wall video'), live = new Set(), CAP = small ? 6 : 14;
-  const near = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { poster(e.target); near.unobserve(e.target); } }), { rootMargin: '1000px 0px' });
+  const live = new Set(), CAP = small ? 6 : 14;
+  const near = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { poster(e.target.clip); near.unobserve(e.target); } }), { rootMargin: '1000px 0px' });
   const fill = () => { for (const v of rest) { if (v.vis && !document.hidden && (live.has(v) || live.size < CAP)) { live.add(v); play(v); } else if (live.delete(v)) v.pause(); } };
-  const inView = new IntersectionObserver((es) => { es.forEach((e) => { e.target.vis = e.isIntersecting; }); fill(); });
-  rest.forEach((v) => { near.observe(v); inView.observe(v); });
+  const inView = new IntersectionObserver((es) => { es.forEach((e) => { e.target.clip.vis = e.isIntersecting; }); fill(); });
+  rest.forEach((v) => { near.observe(face(v)); inView.observe(face(v)); });
   document.addEventListener('visibilitychange', fill);
 
   /* 3c. The wall of about 260 edits inside the big number: one small video, loaded shortly before it comes into view */
-  const mega = document.querySelector('.mega'), pair = $$('video', mega); let megaOn = false;
+  const mega = document.querySelector('.mega'); let pair = $$('video', mega), megaOn = false;
   pair.forEach((v) => { v.dataset.clip = small ? 'mosaic-s' : 'mosaic'; });
+  if (skin(pair[0], 2).skins) { pair[0].parentNode.replaceChildren(...pair[0].skins); pair = [pair[0]]; }   /* one video, drawn twice */
   const soon = new IntersectionObserver(([e]) => { if (e.isIntersecting) { pair.forEach(poster); soon.disconnect(); } }, { rootMargin: '900px 0px' }); soon.observe(mega);
   const run = () => { const on = megaOn && !document.hidden; mega.classList.toggle('is-on', on); pair.forEach((v) => on ? play(v) : v.pause()); };
   new IntersectionObserver(([e]) => { megaOn = e.isIntersecting; run(); }, { rootMargin: '150px 0px' }).observe(mega);
